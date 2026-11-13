@@ -127,7 +127,7 @@ The API spec in `docs/` wins. Default (matches DESIGN_SPECS §1.1/§1.2):
 - Implements `web.HTTPHandler`; registers its own routes in `Init`.
 - Only: bind → `h.svc.X(c.Context(), req)` → `.JSON(c)`. Fiber v3 binding:
   `c.Bind().URI(&req)`, `c.Bind().Query(&req)`, `c.Bind().Body(&req)`.
-- Bind failure → `response.BadRequest[any]("invalid request").JSON(c)`.
+- Bind failure → log the cause at Info (client fault), then `response.BadRequest[any]("invalid request").JSON(c)`.
 - Swag annotations on every handler method (`@summary @tags @id @param @success @failure @Router`).
 - **Forbidden:** business rules, `if` on domain state, repo/DB/Redis access, building error messages.
 
@@ -135,6 +135,7 @@ The API spec in `docs/` wins. Default (matches DESIGN_SPECS §1.1/§1.2):
 func (h *ticketHandler) Get(c fiber.Ctx) error {
 	var req data.TicketGetReq
 	if err := c.Bind().URI(&req); err != nil {
+		slog.InfoContext(c.Context(), "ticket-get: bind uri failed", "error", err, "requestId", c.Locals(meta.LocalRequestID))
 		return response.BadRequest[any]("invalid request").JSON(c)
 	}
 	return h.svc.Get(c.Context(), req).JSON(c)
@@ -154,10 +155,19 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 - Pass an empty JSONB value as `nil`, not an empty `json.RawMessage`.
 - Translate driver errors to `domain.ErrNotFound` / `domain.ErrAlreadyExists`;
   Update/Delete affecting 0 rows → `domain.ErrNotFound`. Wrap the rest: `fmt.Errorf("find ticket %s: %w", id, err)`.
+- Log an unexpected error where it happens, with its keys as attrs, then still return the wrapped error
+  (the caller needs it to choose the status). Expected sentinels (`ErrNotFound`, `ErrAlreadyExists`, ...) are not logged:
+  ```go
+  if err != nil {
+  	slog.ErrorContext(ctx, "ticketrepo: find ticket failed", "error", err, "ticketId", id)
+  	return orm.Ticket{}, fmt.Errorf("find ticket %s: %w", id, err)
+  }
+  ```
+- An HTTP-client repo logs once per public method (`Upload`, `Delete`), not inside its private helpers.
 - Repo files hold the interface and queries only. Stored record types live in `data/orm/` (DB) or `data/cache/` (Redis), even when interface and impl share one file.
 - Models in `data/orm/` map columns with `db:"..."` tags on every field; no ORM tags.
 - `data/orm/schema_test.go` compares the `db` tags with `scripts/db/schema.sql`; add every new table to it.
-- **Forbidden:** business rules, logging, calling other repos/services/HTTP, string-built queries, declaring stored record types.
+- **Forbidden:** business rules, logging payloads/PII, calling other repos/services/HTTP, string-built queries, declaring stored record types.
 
 ### 5. Contracts (`*_svc.go`, `data/`)
 - `Svc` interface lives in the service package; `XxxReq`/`XxxRes` live in `data/<resource>.go`. Do not redeclare `Svc` in the handler: `route.Deps` needs the shared type anyway, so a consumer-side copy removes no dependency.
@@ -186,7 +196,7 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | Context | First param of every I/O func; handlers pass `c.Context()`; external calls `context.WithTimeout` + `defer cancel()` |
 | Errors | Return, don't panic (bootstrap excepted — and still prefer returning from `Load`); wrap with `%w`; `errors.Is/As`; sentinels in `domain/` |
 | Config | `os.Getenv` only via `envx` in `config/`; `Load() (*Config, error)`; fail fast in `Validate()`; only fields the product uses — no copy-pasted blocks |
-| Logging | `slog` (`slog.InfoContext/ErrorContext`) configured once by `logger.New`; log at middleware boundary + business events; repos silent; never secrets/PII/response bodies |
+| Logging | `slog` (`slog.InfoContext/ErrorContext`) configured once by `logger.New`. Log directly where the error happens: `"<pkg-or-op>: <action> failed", "error", err, "key", value...` (`ticketrepo: find ticket failed`, `ticket-create: bind body failed`). Unexpected failures (repo/infra, svc helpers) → Error; client faults (bind, invalid input) → Info; expected sentinels → not logged. `fmt.Errorf` only wraps and returns, it never replaces the log call. Never secrets/PII/response bodies |
 | Concurrency | Every goroutine has a cancel path via ctx; `errgroup` for fan-out |
 | Multi-instance | In-process state (SSE clients, counters) is per instance. Cross instances with Redis pub/sub; the DB stays the source of truth and messages carry IDs only, never personal data |
 | Globals | No `sync.Once` singletons or package-level clients/config — `slog.SetDefault` is the one allowed global |
@@ -219,6 +229,8 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | `context.Background()` inside redis/db helpers | Accept ctx from caller |
 | Fiber v2 idioms (`*fiber.Ctx`, `c.UserContext()`, `ParamsParser`, `params:` tags) | v3: `fiber.Ctx`, `c.Context()`, `c.Bind().URI/Query/Body`, `uri:` tags |
 | `response.Success(data, "msg")` logging the payload | Return the envelope; log events, not bodies |
+| `return fmt.Errorf(...)` with no log, cause only visible as a generic 500 | `slog.ErrorContext(ctx, "<pkg>: <action> failed", "error", err, "id", id)` at the site, then return the wrap |
+| `res.Error = err` just to get a 4xx cause into the log | Direct `slog.InfoContext(ctx, "<op>: ... failed", "error", err, ...)` |
 | Aggregate `repository.Init()` with commented-out repos | Per-resource repo packages wired in `app.go` |
 | Config fields for systems the product doesn't use | Delete; add when the integration lands |
 | `err == redis.Nil` / `sql.ErrNoRows` in service | Repo returns `domain.ErrNotFound` |
