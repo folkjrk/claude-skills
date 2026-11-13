@@ -165,6 +165,18 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
   ```
 - An HTTP-client repo logs once per public method (`Upload`, `Delete`), not inside its private helpers.
 - Repo files hold the interface and queries only. Stored record types live in `data/orm/` (DB) or `data/cache/` (Redis), even when interface and impl share one file.
+- Each query is a `const` inside the method that runs it, with every column spelled out: no package-level query block, no shared column-list fragments. A method's SQL is read and changed in one place. Two methods that run the same SQL each declare it, unless one private helper owns it (`insertLog`, `lockOpenSession`).
+
+  ```go
+  func (r *repo) Get(ctx context.Context, systemID, sessionID string) (orm.Session, error) {
+  	const query = `SELECT system_id, sessionid, empid, session_status, created_at
+  	FROM sessions WHERE system_id = $1 AND sessionid = $2`
+
+  	var session orm.Session
+  	err := r.db.GetContext(ctx, &session, query, systemID, sessionID)
+  	...
+  }
+  ```
 - Models in `data/orm/` map columns with `db:"..."` tags on every field; no ORM tags.
 - `data/orm/schema_test.go` compares the `db` tags with `scripts/db/schema.sql`; add every new table to it.
 - **Forbidden:** business rules, logging payloads/PII, calling other repos/services/HTTP, string-built queries, declaring stored record types.
