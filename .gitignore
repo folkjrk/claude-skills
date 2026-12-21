@@ -4,6 +4,9 @@ node_modules/
 # Local skill overrides
 */local/
 
+# Skills auto-synced from claude.ai by Claude CLI (regenerated each sync)
+synced/
+
 # OS
 .DS_Store
 Thumbs.db
