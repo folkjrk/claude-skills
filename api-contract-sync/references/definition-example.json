@@ -1,0 +1,67 @@
+{
+  "us": "DPP",
+  "partner": "OCR",
+  "spec": "openapi-ocr-welfare-webhook(3.1.0).yaml (v0.3.0)",
+  "summary": {
+    "title": "DPP × OCR: สิ่งที่ DPP ส่งและรับ เทียบกับ spec ของ OCR",
+    "flow": [
+      ["DPP → OCR", "POST /claims", "เอกสารใน DPP เปลี่ยน (ผู้ใช้เพิ่มหรือลบหน้าใน DPP): DPP ส่งทุกหน้าที่เหลือเป็นคำขอใหม่", ""],
+      ["OCR → DPP", "POST /api/v1/webhooks/ocr", "OCR ประมวลผลเสร็จ: ส่งผลผ่าน หรือไม่ผ่านพร้อม error_code", ""],
+      ["DPP → OCR", "GET /inquiry/{claim_id}", "ครั้งเดียว เมื่อ webhook ไม่มาภายใน 2 นาที", "GET inquiry"]
+    ],
+    "rules": [
+      "1 คำขอ = 1 เอกสาร (1–30 หน้า) ได้ผลเดียวทั้งเอกสาร",
+      "DPP ไม่สั่งลบหรือยกเลิกคำขอที่ OCR; ผลของคำขอเก่า DPP ทิ้งเอง"
+    ],
+    "diffs": [
+      ["chg", "POST /claims", "file 1 ไฟล์ → files 1–30 ไฟล์ เรียงตามลำดับหน้า", "ผู้ใช้ถ่ายเอกสารหลายหน้าเป็นไฟล์แยก", ""],
+      ["add", "webhook, GET /inquiry 200", "idempotency_key, status (completed / failed)", "จับคู่ผลกับเอกสาร และทิ้งผลของคำขอเก่า", "GET inquiry"],
+      ["cut", "POST /claims", "claim_type, form: DPP ไม่ส่ง ต้องไม่บังคับ", "ใช้ form_type + rule_id + doc_type แทน", ""]
+    ]
+  },
+  "endpoints": [
+    {
+      "sheet": "GET inquiry",
+      "title": "GET /inquiry/{claim_id}  (DPP → OCR)",
+      "examples": [
+        ["Request ที่ DPP ส่ง", "GET /api/v1/inquiry/5b116824-2716-4684-9d94-bfd1b41c4211\nAuthorization: Bearer <token ที่ OCR ออกให้ DPP>"],
+        ["Response 202 ที่ OCR ตอบ (ยังไม่เสร็จ)", "HTTP/1.1 202 Accepted\nContent-Type: application/json\n\n{\n  \"claim_id\": \"5b116824-2716-4684-9d94-bfd1b41c4211\",\n  \"status\": \"processing\"\n}"]
+      ],
+      "tables": [
+        {
+          "label": "Request",
+          "rows": [
+            [null, "header", "Authorization", "string", "Bearer <token>", "token ที่ OCR ออกให้ DPP", "", ""],
+            [null, "path", "claim_id", "uuid", "5b116824-…", "claim_id ที่ OCR ตอบตอน POST /claims", "", ""]
+          ]
+        },
+        {
+          "label": "Response",
+          "rows": [
+            ["chg", "200 body", "เหมือน body ของ webhook", "OcrResult", "webhook", "ผลผ่านหรือไม่ผ่าน", "ตาม webhook: idempotency_key, status, error_code, message", "ใช้ body เดียวกับ webhook"],
+            [null, "202 body", "claim_id, status", "", "{\"status\": \"processing\"}", "ยังไม่เสร็จ; DPP ตั้งเอกสารเป็นไม่ผ่าน (OCR_TIMEOUT) และไม่ถามอีก", "", ""],
+            [null, "error", "400, 401, 404, 500", "Error", "{\"error\": \"…\"}", "ตาม spec", "", ""]
+          ]
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "sheet": "error code",
+      "title": "error_code ในผลไม่ผ่าน (ตัวอย่าง — ขอรายการจริงจาก OCR)",
+      "note": "ช่องสีเหลือง = ให้ OCR ใส่ code จริง หรือเพิ่มแถวในส่วนว่างด้านล่าง",
+      "headers": ["error_code (ตัวอย่าง)", "ความหมาย", "สิ่งที่ผู้ใช้ต้องทำ", "error_code จริงของ OCR"],
+      "rows": [
+        ["DOC_TYPE_MISMATCH", "เนื้อหาไม่ตรงกับ doc_type ที่ระบุ", "เลือก doc_type ใหม่ หรือ upload เอกสารที่ถูก", ""],
+        ["", "", "", ""]
+      ],
+      "fill_cols": [4],
+      "mono_cols": [1, 4],
+      "widths": [26, 46, 40, 28]
+    }
+  ],
+  "questions": [
+    ["เวลาประมวลผล", "เอกสาร 30 หน้า OCR ประมวลผลเสร็จภายใน 2 นาทีทันไหม", "DPP รอ webhook 2 นาที แล้วถาม /inquiry ครั้งเดียว", "GET inquiry"]
+  ]
+}
