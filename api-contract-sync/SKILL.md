@@ -1,6 +1,6 @@
 ---
 name: api-contract-sync
-description: Build an Excel sync sheet that agrees an API contract with another team — what we send and receive on each endpoint, compared field by field with the spec they gave us (OpenAPI .yaml), what they must change, and the questions they must answer. One sheet per endpoint, generated from a JSON definition by a bundled script. Use when the user wants to confirm an integration with a partner team ("sync กับทีม OCR", "ทำ excel confirm", "เทียบกับ spec ที่เขาให้มา"), or to update such a workbook.
+description: Build an Excel sync sheet that agrees an API contract with another team — what we send and receive on each endpoint, compared field by field with the spec they gave us (OpenAPI .yaml), what they must change, and the questions they must answer. One sheet per endpoint, generated from a JSON definition by a bundled script, and imported back from the workbook after hand edits. Use when the user wants to confirm an integration with a partner team ("sync กับทีม OCR", "ทำ excel confirm", "เทียบกับ spec ที่เขาให้มา"), or to update such a workbook.
 user-invocable: true
 ---
 
@@ -10,23 +10,35 @@ The workbook is for the **partner team**. Someone on it must open one endpoint
 sheet and see at once: what is sent, what is returned, what differs from their
 spec, and what they must change. Everything else is noise.
 
+**The workbook is the source of truth.** The user edits it by hand in Excel.
+Before any change, import the current workbook into a definition, edit the
+definition, rebuild, and diff — never rebuild from an old definition.
+
 ## Inputs to collect
 
 1. The partner's spec (`.yaml` / `.json` OpenAPI): read it whole first. Every
    "เทียบ spec" cell is checked against it, never from memory.
 2. Our side: the endpoints we call and expose, from our code or design docs.
 3. Names: our system (`us`, e.g. DPP) and the partner (`partner`, e.g. OCR).
+4. An existing workbook, if there is one (often in `~/Downloads`, edited by the user).
 
-## Workbook layout
+## Workbook layout (final, agreed with the user — do not add sheets, rows or columns)
 
-| Sheet | Contents |
-|---|---|
-| `สรุป` | Flow (step, direction, endpoint, when, sheet link) · rules (short bullets) · colour legend · **list of differences from spec**, one row each, with yellow cells for the partner to confirm |
-| one per endpoint, named like `POST claims`, `webhook`, `GET inquiry` | the endpoint layout below |
-| value tables (e.g. `ค่าที่ DPP ส่ง`, `error code`) | enum values we send / codes we need, with a yellow column for the partner |
-| `ถาม` | only questions whose answer changes what we build; yellow answer column; link to the sheet it is about |
+Sheet order: `Question`, then each endpoint in call order, with value tables
+placed next to the endpoint that uses them, then `error_code`. Example:
+`Question · POST claims · claims_form · webhook · GET inquiry · error_code`.
+No summary sheet, no legend sheet, no intro lines.
 
-### Endpoint sheet (final layout — do not add rows or columns)
+### `Question`
+
+```
+row 1   # | เรื่อง | คำถาม | อธิบายสั้น | ดูชีต        (dark blue header)
+row 2+  one question per row; ดูชีต = sheet name as plain text
+```
+
+Only questions whose answer changes what we build. No answer column unless the user asks.
+
+### Endpoint sheet (one per endpoint, named like `POST claims`, `webhook`, `GET inquiry`)
 
 ```
 A1   <METHOD> <path>  (<from> → <to>)
@@ -43,10 +55,21 @@ A4   <one cell: HTTP lines + JSON>   B4   <one cell: HTTP lines + JSON>
      ...
 ```
 
-- No intro line, no "บังคับ" column, no legend on endpoint sheets (the legend is on `สรุป`).
-- The example is one cell per side: HTTP request/status line, headers, blank line, pretty JSON (or `name = value` lines for multipart). Consolas, grey fill.
+- No intro line, no "บังคับ" column, no legend.
+- The example is one cell per side: request/status line, headers, blank line, pretty JSON
+  (or `name = value` lines for multipart). Consolas, grey fill. A webhook we host shows
+  two request examples side by side (ผลผ่าน / ผลไม่ผ่าน).
 - `ส่วน`: `header`, `path`, `query`, `form`, `body`, `202 body`, `error`, `status`, `URL`.
-- Webhooks we host: the request table is what the partner sends, the response table is our status codes.
+- Webhooks we host: the request table is what the partner sends, the response table is
+  our status codes; `<partner> ต้องแก้` there says what the partner does (`ไม่ส่งซ้ำ`).
+
+### Value tables (e.g. `claims_form`, `error_code`)
+
+- `claims_form`: header on row 1 (`formtype | ชื่อฟอร์ม | ruleId | doc_type ที่รับ`); a form's
+  code and name appear on its first row only (`group_cols`); several doc_types of one
+  ruleId go in one cell as `CODE (ชื่อไทย), CODE (ชื่อไทย)`.
+- `error_code`: title on row 1, header on row 3; the partner's column is yellow, plus
+  six blank yellow rows for codes we did not list.
 
 ### Colours and the เทียบ spec column
 
@@ -60,8 +83,6 @@ A4   <one cell: HTTP lines + JSON>   B4   <one cell: HTTP lines + JSON>
 
 ## Writing rules (learned the hard way)
 
-- **`<partner> ต้องแก้` is filled only on coloured rows.** A `เหมือน` row leaves it blank.
-  Behaviour the partner already has (retry, not retry) goes in `คืออะไร`, not there.
 - **Every claim must exist.** Do not describe calls, fields or behaviour that neither
   side has (e.g. a delete endpoint). When a user action in *our* system triggers a
   call, name it as ours: "ผู้ใช้ลบหน้าใน DPP → DPP ส่งคำขอใหม่", never "ลบ", which
@@ -69,38 +90,43 @@ A4   <one cell: HTTP lines + JSON>   B4   <one cell: HTTP lines + JSON>
 - **Do not push our internal decisions onto the partner** unless their output depends
   on it. Ask the user before stating "partner must use our names/values".
 - **Ask only what changes our build.** Drop questions about things we can't use or
-  already decided; drop sections the user says are not needed, everywhere they appear
-  (row, linked sheet, summary row, links).
+  already decided; drop sections the user says are not needed, everywhere they appear.
 - Short Thai phrases, one fact per cell. Keep technical names (`field`, `status`, codes) in English.
 - `ตัวอย่าง` holds a value, not a sentence; long IDs truncated `5b116824-…`.
 - Spec quotes: cite what the spec actually says (`spec รับ file 1 ไฟล์`, `spec บังคับเสมอ`).
 - A response that is the same body as another endpoint: one row pointing to that sheet
   (`เหมือน body ของ webhook`), not a repeated table.
+- When the user hands over a workbook or a CSV export and says "this is what I want",
+  copy it as-is to the target path and make the definition reproduce it (diff = 0).
+  Do not restyle or "improve" it.
 
-## Build
-
-The script turns a JSON definition into the workbook. Write the definition to the
-scratchpad, then build:
+## Scripts
 
 ```bash
 python3 -m venv <scratch>/xlvenv && <scratch>/xlvenv/bin/pip install -q openpyxl   # once; system pip may be blocked (PEP 668)
-<scratch>/xlvenv/bin/python <skill-dir>/scripts/build_sync_xlsx.py definition.json out.xlsx
+PY=<scratch>/xlvenv/bin/python; S=<skill-dir>/scripts
+
+# 1. workbook (maybe hand-edited) -> definition
+$PY $S/import_sync_xlsx.py current.xlsx def.json --us DPP --partner OCR --spec "<spec file (version)>"
+# 2. edit def.json
+# 3. definition -> workbook; the third argument diffs the result against a workbook, cell by cell
+$PY $S/build_sync_xlsx.py def.json out.xlsx [current.xlsx]
 ```
 
 Definition format: [references/definition-example.json](references/definition-example.json)
-(a full `GET inquiry` sheet, a summary, a value table and questions). Row kinds:
-`null` (same), `"add"`, `"chg"`, `"cut"`.
+(the real DPP × OCR workbook). `sheets` is ordered; each has `type`:
+`questions`, `endpoint`, `table`, or `summary` (optional, not in the agreed layout).
+Field rows are `[kind, ส่วน, field, type, ตัวอย่าง, คืออะไร, diff, ต้องแก้]` with kind
+`null` (same), `"add"`, `"chg"`, `"cut"`; `diff` is the text after `เพิ่ม:` / `เปลี่ยน:` / `ตัด:`.
 
 After building:
-1. Check every internal link points at an existing sheet (the script prints `bad links: []`).
+1. `bad links: []` and, when diffing, only the differences you meant to make.
 2. Spot-check each endpoint sheet against the spec once more.
-3. If the target file is open in Excel (`~$<name>.xlsx` lock file exists), tell the
-   user to close it **without saving** and reopen; saving from Excel overwrites the build.
+3. If the target is open in Excel (`~$<name>.xlsx` lock file exists), tell the user to
+   close it **without saving** and reopen; saving from Excel overwrites the build.
    Never stage the `~$…xlsx` lock file.
 4. Back up the previous workbook to the scratchpad before overwriting it, and give the path.
-5. Keep the definition JSON next to the backup so later edits rebuild instead of patching cells.
 
-Small edits to an existing workbook (delete a row, fix a cell) may be done in place
-with openpyxl: back up first, assert the row's key text before deleting, shift row
-heights and reset hyperlink refs after `delete_rows`, then update the definition JSON
-so the next build matches.
+Small edits (delete a row, fix a cell) may be done in place with openpyxl instead:
+back up first, assert the row's key text before deleting, shift row heights and reset
+hyperlink refs after `delete_rows`.

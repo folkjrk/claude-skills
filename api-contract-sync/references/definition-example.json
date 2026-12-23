@@ -1,67 +1,878 @@
 {
-  "us": "DPP",
-  "partner": "OCR",
-  "spec": "openapi-ocr-welfare-webhook(3.1.0).yaml (v0.3.0)",
-  "summary": {
-    "title": "DPP × OCR: สิ่งที่ DPP ส่งและรับ เทียบกับ spec ของ OCR",
-    "flow": [
-      ["DPP → OCR", "POST /claims", "เอกสารใน DPP เปลี่ยน (ผู้ใช้เพิ่มหรือลบหน้าใน DPP): DPP ส่งทุกหน้าที่เหลือเป็นคำขอใหม่", ""],
-      ["OCR → DPP", "POST /api/v1/webhooks/ocr", "OCR ประมวลผลเสร็จ: ส่งผลผ่าน หรือไม่ผ่านพร้อม error_code", ""],
-      ["DPP → OCR", "GET /inquiry/{claim_id}", "ครั้งเดียว เมื่อ webhook ไม่มาภายใน 2 นาที", "GET inquiry"]
+ "us": "DPP",
+ "partner": "OCR",
+ "spec": "openapi-ocr-welfare-webhook(3.1.0).yaml (v0.3.0)",
+ "sheets": [
+  {
+   "type": "questions",
+   "sheet": "Question",
+   "rows": [
+    [
+     1,
+     "เวลาประมวลผล",
+     "เอกสาร 30 หน้า OCR ประมวลผลเสร็จภายใน 2 นาทีทาง ocr ประมวลผลทันไหม",
+     "DPP รอ webhook 2 นาที แล้วถาม /inquiry ครั้งเดียว ยังไม่เสร็จ = ไม่ผ่าน (OCR_TIMEOUT)",
+     ""
     ],
-    "rules": [
-      "1 คำขอ = 1 เอกสาร (1–30 หน้า) ได้ผลเดียวทั้งเอกสาร",
-      "DPP ไม่สั่งลบหรือยกเลิกคำขอที่ OCR; ผลของคำขอเก่า DPP ทิ้งเอง"
+    [
+     2,
+     "Idempotency",
+     "ยืนยันว่า key เดิมได้ claim_id เดิม และไม่สร้างคำขอใหม่",
+     "spec เขียนไว้แล้ว ขอยืนยัน",
+     ""
     ],
-    "diffs": [
-      ["chg", "POST /claims", "file 1 ไฟล์ → files 1–30 ไฟล์ เรียงตามลำดับหน้า", "ผู้ใช้ถ่ายเอกสารหลายหน้าเป็นไฟล์แยก", ""],
-      ["add", "webhook, GET /inquiry 200", "idempotency_key, status (completed / failed)", "จับคู่ผลกับเอกสาร และทิ้งผลของคำขอเก่า", "GET inquiry"],
-      ["cut", "POST /claims", "claim_type, form: DPP ไม่ส่ง ต้องไม่บังคับ", "ใช้ form_type + rule_id + doc_type แทน", ""]
+    [
+     4,
+     "ไม่ตรงตัวพนักงาน",
+     "ตอบ error code อะไร",
+     "DPP จะมีการแสดงข้อความให้ user แก้ได้มั้ย",
+     "error_code"
+    ],
+    [
+     5,
+     "รายการ field",
+     "รายการ field ใน data ของแต่ละชุด form_type + rule_id + doc_type",
+     "ชื่อ field ให้ OCR กำหนดมีติดอะไรถ้าทาง DPP จะส่งให้ OCR (spec DPP เขียนรอ cf)",
+     "claims_form"
+    ],
+    [
+     6,
+     "Error code",
+     "รายการ error code จริง พร้อมความหมาย",
+     "ชีต error code เป็นแค่ตัวอย่าง",
+     "error_code"
+    ],
+    [
+     7,
+     "doc_type ที่ตรวจพบ",
+     "ส่งกลับมาด้วยไหม เมื่อไม่ตรงกับที่ DPP ส่งไป",
+     "ช่วยบอกผู้ใช้ว่าควรเลือก doc_type ไหน",
+     "claims_form"
     ]
+   ],
+   "widths": [
+    13.9,
+    23.6,
+    50.4,
+    13,
+    16.1
+   ]
   },
-  "endpoints": [
+  {
+   "type": "endpoint",
+   "sheet": "POST claims",
+   "title": "POST /claims  (DPP → OCR)",
+   "examples": [
+    [
+     "Request ที่ DPP ส่ง",
+     "POST /api/v1/claims\nAuthorization: Bearer <token ที่ OCR ออกให้ DPP>\nIdempotency-Key: 0f8c2a9e-3b1d-4c6e-9a7f-5d2e8b1c4a60\nContent-Type: multipart/form-data\n\nemployee_id = 7117111\nform_type   = FRM003\nrule_id     = gift_receipt\ndoc_type    = RECEIPT\nfiles       = page-1.jpg  (image/jpeg)\nfiles       = page-2.jpg  (image/jpeg)\nfiles       = page-3.pdf  (application/pdf)"
+    ],
+    [
+     "Response 202 ที่ OCR ตอบ",
+     "HTTP/1.1 202 Accepted\nLocation: /api/claims/5b116824-2716-4684-9d94-bfd1b41c4211\nContent-Type: application/json\n\n{\n  \"claim_id\": \"5b116824-2716-4684-9d94-bfd1b41c4211\",\n  \"status\": \"processing\"\n}"
+    ]
+   ],
+   "tables": [
     {
-      "sheet": "GET inquiry",
-      "title": "GET /inquiry/{claim_id}  (DPP → OCR)",
-      "examples": [
-        ["Request ที่ DPP ส่ง", "GET /api/v1/inquiry/5b116824-2716-4684-9d94-bfd1b41c4211\nAuthorization: Bearer <token ที่ OCR ออกให้ DPP>"],
-        ["Response 202 ที่ OCR ตอบ (ยังไม่เสร็จ)", "HTTP/1.1 202 Accepted\nContent-Type: application/json\n\n{\n  \"claim_id\": \"5b116824-2716-4684-9d94-bfd1b41c4211\",\n  \"status\": \"processing\"\n}"]
+     "label": "Request",
+     "rows": [
+      [
+       null,
+       "header",
+       "Authorization",
+       "string",
+       "Bearer <token>",
+       "token ที่ OCR ออกให้ DPP",
+       "",
+       ""
       ],
-      "tables": [
-        {
-          "label": "Request",
-          "rows": [
-            [null, "header", "Authorization", "string", "Bearer <token>", "token ที่ OCR ออกให้ DPP", "", ""],
-            [null, "path", "claim_id", "uuid", "5b116824-…", "claim_id ที่ OCR ตอบตอน POST /claims", "", ""]
-          ]
-        },
-        {
-          "label": "Response",
-          "rows": [
-            ["chg", "200 body", "เหมือน body ของ webhook", "OcrResult", "webhook", "ผลผ่านหรือไม่ผ่าน", "ตาม webhook: idempotency_key, status, error_code, message", "ใช้ body เดียวกับ webhook"],
-            [null, "202 body", "claim_id, status", "", "{\"status\": \"processing\"}", "ยังไม่เสร็จ; DPP ตั้งเอกสารเป็นไม่ผ่าน (OCR_TIMEOUT) และไม่ถามอีก", "", ""],
-            [null, "error", "400, 401, 404, 500", "Error", "{\"error\": \"…\"}", "ตาม spec", "", ""]
-          ]
-        }
+      [
+       null,
+       "header",
+       "Idempotency-Key",
+       "string ≤128",
+       "0f8c2a9e-…",
+       "DPP สร้าง UUID ใหม่ทุกครั้งที่เอกสารเปลี่ยน (เพิ่มหรือลบหน้า); ส่งซ้ำใช้ค่าเดิม ต้องได้ claim_id เดิม",
+       "",
+       ""
+      ],
+      [
+       "cut",
+       "header",
+       "X-User",
+       "string",
+       "7619988",
+       "รหัสพนักงานสำหรับ audit log",
+       "DPP ไม่ส่ง",
+       ""
+      ],
+      [
+       null,
+       "form",
+       "employee_id",
+       "string",
+       "7117111",
+       "รหัสพนักงานเจ้าของเอกสาร",
+       "",
+       ""
+      ],
+      [
+       "add",
+       "form",
+       "form_type",
+       "string",
+       "FRM003",
+       "ฟอร์มสวัสดิการ (ชีต ค่าที่ DPP ส่ง)",
+       "",
+       "เพิ่ม field ใหม่"
+      ],
+      [
+       "add",
+       "form",
+       "rule_id",
+       "string",
+       "gift_receipt",
+       "ช่องเอกสารในฟอร์ม (ชีต ค่าที่ DPP ส่ง)",
+       "",
+       "เพิ่ม field ใหม่"
+      ],
+      [
+       "add",
+       "form",
+       "doc_type",
+       "string",
+       "RECEIPT",
+       "ประเภทเอกสารที่ผู้ใช้เลือก ให้ OCR ตรวจว่าเนื้อหาตรงไหม (ชีต ค่าที่ DPP ส่ง)",
+       "",
+       "เพิ่ม field ใหม่ และตรวจว่าตรงกับเนื้อหา"
+      ],
+      [
+       "chg",
+       "form",
+       "files",
+       "binary[] 1–30",
+       "page-1.jpg, page-2.jpg, page-3.pdf",
+       "ทุกหน้าของเอกสาร เรียงตามลำดับหน้า; DPP ส่งแค่ PDF, PNG, JPEG",
+       "spec รับ file 1 ไฟล์",
+       "รับหลายไฟล์ชื่อ files ประมวลผลเป็นเอกสารเดียว"
+      ],
+      [
+       "cut",
+       "form",
+       "claim_type",
+       "string",
+       "opd",
+       "รหัสสวัสดิการ",
+       "DPP ไม่ส่ง",
+       ""
+      ],
+      [
+       "cut",
+       "form",
+       "form",
+       "JSON string",
+       "{\"amount\":1500,…}",
+       "ข้อมูลที่พนักงานกรอก",
+       "DPP ไม่ส่ง",
+       ""
+      ],
+      [
+       "cut",
+       "form",
+       "amount, service_date, leave_from, leave_to, leave_days, note",
+       "string",
+       "1500",
+       "ข้อมูลที่พนักงานกรอก แบบ field แยก",
+       "DPP ไม่ส่ง",
+       ""
       ]
-    }
-  ],
-  "tables": [
+     ]
+    },
     {
-      "sheet": "error code",
-      "title": "error_code ในผลไม่ผ่าน (ตัวอย่าง — ขอรายการจริงจาก OCR)",
-      "note": "ช่องสีเหลือง = ให้ OCR ใส่ code จริง หรือเพิ่มแถวในส่วนว่างด้านล่าง",
-      "headers": ["error_code (ตัวอย่าง)", "ความหมาย", "สิ่งที่ผู้ใช้ต้องทำ", "error_code จริงของ OCR"],
-      "rows": [
-        ["DOC_TYPE_MISMATCH", "เนื้อหาไม่ตรงกับ doc_type ที่ระบุ", "เลือก doc_type ใหม่ หรือ upload เอกสารที่ถูก", ""],
-        ["", "", "", ""]
+     "label": "Response",
+     "rows": [
+      [
+       null,
+       "202 header",
+       "Location",
+       "string",
+       "/api/claims/5b11…",
+       "URL ของคำขอ",
+       "",
+       ""
       ],
-      "fill_cols": [4],
-      "mono_cols": [1, 4],
-      "widths": [26, 46, 40, 28]
+      [
+       null,
+       "202 body",
+       "claim_id",
+       "uuid",
+       "5b116824-…",
+       "รหัสคำขอของ OCR; DPP เก็บไว้จับคู่ผลและใช้ถาม GET /inquiry",
+       "",
+       ""
+      ],
+      [
+       null,
+       "202 body",
+       "status",
+       "string",
+       "processing",
+       "ค่าคงที่",
+       "",
+       ""
+      ],
+      [
+       null,
+       "error",
+       "400, 401, 413, 415, 500, 502",
+       "Error",
+       "{\"error\": \"…\"}",
+       "ตาม spec",
+       "",
+       ""
+      ]
+     ]
     }
-  ],
-  "questions": [
-    ["เวลาประมวลผล", "เอกสาร 30 หน้า OCR ประมวลผลเสร็จภายใน 2 นาทีทันไหม", "DPP รอ webhook 2 นาที แล้วถาม /inquiry ครั้งเดียว", "GET inquiry"]
-  ]
+   ],
+   "widths": [
+    58.3,
+    59.0,
+    23.4,
+    13,
+    32.7,
+    24.0,
+    30.0
+   ]
+  },
+  {
+   "type": "table",
+   "sheet": "claims_form",
+   "headers": [
+    "c",
+    "ชื่อฟอร์ม",
+    "ruleId",
+    "doc_type ที่รับ"
+   ],
+   "rows": [
+    [
+     "FRM001A",
+     "เบิกค่ารักษาพยาบาลตัวเอง — ผู้ป่วยนอก",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM001A",
+     "เบิกค่ารักษาพยาบาลตัวเอง — ผู้ป่วยนอก",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM001B",
+     "เบิกค่ารักษาพยาบาลตัวเอง — ผู้ป่วยใน",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM001B",
+     "เบิกค่ารักษาพยาบาลตัวเอง — ผู้ป่วยใน",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM002A",
+     "ค่ารักษาพยาบาลครอบครัว — บิดา / มารดา",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM002A",
+     "ค่ารักษาพยาบาลครอบครัว — บิดา / มารดา",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM002A",
+     "ค่ารักษาพยาบาลครอบครัว — บิดา / มารดา",
+     "relationship_proof",
+     "IDENTIFICATION_CARD (บัตรประจำตัวประชาชน), HOUSE_REGISTRATION (สำเนาทะเบียนบ้าน), PASSPORT (หนังสือเดินทาง)"
+    ],
+    [
+     "FRM002B",
+     "ค่ารักษาพยาบาลครอบครัว — คู่สมรส",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM002B",
+     "ค่ารักษาพยาบาลครอบครัว — คู่สมรส",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM002B",
+     "ค่ารักษาพยาบาลครอบครัว — คู่สมรส",
+     "relationship_proof",
+     "MARRIAGE_CERTIFICATE (ทะเบียนสมรส), PASSPORT (หนังสือเดินทาง)"
+    ],
+    [
+     "FRM002C",
+     "ค่ารักษาพยาบาลครอบครัว — บุตร",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM002C",
+     "ค่ารักษาพยาบาลครอบครัว — บุตร",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM002C",
+     "ค่ารักษาพยาบาลครอบครัว — บุตร",
+     "birth_certificate",
+     "BIRTH_CERTIFICATE (สูติบัตร)"
+    ],
+    [
+     "FRM003",
+     "ค่าของเยี่ยมพนักงาน",
+     "gift_receipt  (ของเยี่ยม)",
+     "RECEIPT (ใบเสร็จรับเงิน), TAX_INVOICE (ใบกำกับภาษี)"
+    ],
+    [
+     "FRM003",
+     "ค่าของเยี่ยมพนักงาน",
+     "medical_receipt (ค่ารักษา)",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM003",
+     "ค่าของเยี่ยมพนักงาน",
+     "medical_certificate",
+     "MEDICAL_CERTIFICATE (ใบรับรองแพทย์)"
+    ],
+    [
+     "FRM004",
+     "มรณกรรม (พนักงาน)",
+     "death_certificate",
+     "DEATH_CERTIFICATE (ใบมรณบัตร)"
+    ],
+    [
+     "FRM004",
+     "มรณกรรม (พนักงาน)",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM005A",
+     "มรณกรรม (ครอบครัว) — บิดา / มารดา",
+     "death_certificate",
+     "DEATH_CERTIFICATE (ใบมรณบัตร)"
+    ],
+    [
+     "FRM005A",
+     "มรณกรรม (ครอบครัว) — บิดา / มารดา",
+     "relationship_proof",
+     "HOUSE_REGISTRATION (สำเนาทะเบียนบ้าน), PASSPORT (หนังสือเดินทาง)"
+    ],
+    [
+     "FRM005A",
+     "มรณกรรม (ครอบครัว) — บิดา / มารดา",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM005B",
+     "มรณกรรม (ครอบครัว) — คู่สมรส",
+     "death_certificate",
+     "DEATH_CERTIFICATE (ใบมรณบัตร)"
+    ],
+    [
+     "FRM005B",
+     "มรณกรรม (ครอบครัว) — คู่สมรส",
+     "relationship_proof",
+     "HOUSE_REGISTRATION (สำเนาทะเบียนบ้าน), MARRIAGE_CERTIFICATE (ทะเบียนสมรส), PASSPORT (หนังสือเดินทาง)"
+    ],
+    [
+     "FRM005B",
+     "มรณกรรม (ครอบครัว) — คู่สมรส",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM005C",
+     "มรณกรรม (ครอบครัว) — บุตร",
+     "death_certificate",
+     "DEATH_CERTIFICATE (ใบมรณบัตร)"
+    ],
+    [
+     "FRM005C",
+     "มรณกรรม (ครอบครัว) — บุตร",
+     "relationship_proof",
+     "HOUSE_REGISTRATION (สำเนาทะเบียนบ้าน), BIRTH_CERTIFICATE (สูติบัตร)"
+    ],
+    [
+     "FRM005C",
+     "มรณกรรม (ครอบครัว) — บุตร",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM006",
+     "ประสบภัยพิบัติ",
+     "incident_report",
+     "DAMAGE_REPORT (ใบรายงานความเสียหาย), POLICE_REPORT (ใบแจ้งความ)"
+    ],
+    [
+     "FRM006",
+     "ประสบภัยพิบัติ",
+     "house_registration",
+     "HOUSE_REGISTRATION (สำเนาทะเบียนบ้าน)"
+    ],
+    [
+     "FRM007",
+     "ตรวจร่างกายเริ่มงานใหม่",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ],
+    [
+     "FRM008",
+     "ตรวจร่างกายประจำปี",
+     "receipt",
+     "RECEIPT (ใบเสร็จรับเงิน)"
+    ]
+   ],
+   "widths": [
+    31.3,
+    41.7,
+    31.3,
+    53.6
+   ],
+   "fill_cols": [],
+   "mono_cols": [],
+   "group_cols": [
+    1,
+    2
+   ]
+  },
+  {
+   "type": "endpoint",
+   "sheet": "webhook",
+   "title": "POST /api/v1/webhooks/ocr  (OCR → DPP)",
+   "examples": [
+    [
+     "ผลผ่าน",
+     "POST https://<dpp-host>/api/v1/webhooks/ocr\nAuthorization: Bearer <token ที่ DPP ออกให้ OCR>\nX-Delivery-Id: 9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d\nContent-Type: application/json\n\n{\n  \"request\": \"5b116824-2716-4684-9d94-bfd1b41c4211\",\n  \"idempotency_key\": \"0f8c2a9e-3b1d-4c6e-9a7f-5d2e8b1c4a60\",\n  \"status\": \"completed\",\n  \"doc_type\": \"receipt\",\n  \"data\": {\n    \"receipt_no\":   { \"value\": \"000123\", \"flag\": {} },\n    \"book_no\":      { \"value\": \"12\", \"flag\": { \"low_confidence\": \"0.62\" } },\n    \"receipt_date\": { \"value\": \"2026-12-01\", \"flag\": {} },\n    \"total\":        { \"value\": \"1500.00\", \"flag\": {} }\n  },\n  \"doc_meta\": { \"handwritten\": false, \"blur\": false, \"completeness\": true }\n}"
+    ],
+    [
+     "ผลไม่ผ่าน",
+     "POST https://<dpp-host>/api/v1/webhooks/ocr\nAuthorization: Bearer <token ที่ DPP ออกให้ OCR>\nX-Delivery-Id: 3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f\nContent-Type: application/json\n\n{\n  \"request\": \"7c2d9e14-8a3b-4f6c-b1d2-3e4f5a6b7c8d\",\n  \"idempotency_key\": \"b2e7f1c4-9d3a-4e8b-a6c5-2f1d0e9c8b7a\",\n  \"status\": \"failed\",\n  \"error_code\": \"DOC_TYPE_MISMATCH\",\n  \"message\": \"document is not HOUSE_REGISTRATION\"\n}"
+    ]
+   ],
+   "tables": [
+    {
+     "label": "Request (OCR ส่ง)",
+     "rows": [
+      [
+       "chg",
+       "URL",
+       "POST /api/v1/webhooks/ocr",
+       "",
+       "https://<dpp-host>/…",
+       "DPP แจ้ง host ของแต่ละ environment",
+       "spec ส่งไป K2",
+       "เปลี่ยนเป็น DPP"
+      ],
+      [
+       "chg",
+       "header",
+       "Authorization",
+       "string",
+       "Bearer <token>",
+       "token ที่ DPP ออกให้ OCR; ไม่มีหรือผิด DPP ตอบ 401",
+       "spec ใช้ token ที่ K2 ออกให้",
+       "เปลี่ยนเป็น DPP"
+      ],
+      [
+       null,
+       "header",
+       "X-Delivery-Id",
+       "uuid",
+       "9a1b2c3d-…",
+       "1 ค่าต่อ 1 ผล; ส่งซ้ำผลเดิมใช้ค่าเดิม DPP ใช้กันบันทึกซ้ำ",
+       "",
+       ""
+      ],
+      [
+       null,
+       "body",
+       "request",
+       "uuid",
+       "5b116824-…",
+       "claim_id ที่ OCR ตอบตอน POST /claims",
+       "",
+       ""
+      ],
+      [
+       "add",
+       "body",
+       "idempotency_key",
+       "string",
+       "0f8c2a9e-…",
+       "Idempotency-Key ที่ DPP ส่งตอน POST /claims; DPP ใช้จับคู่ผลกับเอกสารและทิ้งผลของคำขอเก่า",
+       "",
+       "ส่งกลับค่าที่ได้รับ"
+      ],
+      [
+       "add",
+       "body",
+       "status",
+       "string",
+       "completed / failed",
+       "completed = ผ่าน, failed = ไม่ผ่าน",
+       "",
+       "เพิ่ม field ใหม่"
+      ],
+      [
+       "chg",
+       "body",
+       "doc_type",
+       "string",
+       "receipt",
+       "ประเภทเอกสารที่ OCR ตรวจพบ",
+       "spec บังคับเสมอ",
+       "ไม่ต้องส่งเมื่อ failed"
+      ],
+      [
+       "chg",
+       "body",
+       "data",
+       "object",
+       "{ … }",
+       "field ที่อ่านได้ ตาม key ชื่อ field; รายการขึ้นกับ form_type + rule_id + doc_type",
+       "spec บังคับเสมอ",
+       "ไม่ต้องส่งเมื่อ failed"
+      ],
+      [
+       "chg",
+       "body",
+       "data.<field>.value",
+       "string | null",
+       "\"1500.00\" / null",
+       "ค่าที่อ่านได้; วันที่ YYYY-MM-DD (ค.ศ.); null = หาไม่เจอ",
+       "เงินเป็น string ไม่มี comma",
+       "จัดรูปแบบเงิน"
+      ],
+      [
+       null,
+       "body",
+       "data.<field>.flag",
+       "object",
+       "{} / {\"low_confidence\": \"0.62\"}",
+       "ข้อสังเกตของ field; {} = ไม่มี",
+       "",
+       ""
+      ],
+      [
+       "chg",
+       "body",
+       "doc_meta",
+       "object",
+       "{ … }",
+       "สภาพเอกสาร",
+       "spec บังคับเสมอ",
+       "ไม่ต้องส่งเมื่อ failed"
+      ],
+      [
+       null,
+       "body",
+       "doc_meta.handwritten",
+       "boolean",
+       "false",
+       "เอกสารมีลายมือเขียน",
+       "",
+       ""
+      ],
+      [
+       null,
+       "body",
+       "doc_meta.blur",
+       "boolean",
+       "false",
+       "ภาพเบลอจนอ่านไม่น่าเชื่อถือ",
+       "",
+       ""
+      ],
+      [
+       null,
+       "body",
+       "doc_meta.completeness",
+       "boolean",
+       "true",
+       "เอกสารดูครบ ไม่ขาดหน้า ไม่ถูกตัด",
+       "",
+       ""
+      ],
+      [
+       "add",
+       "body",
+       "error_code",
+       "string",
+       "DOC_TYPE_MISMATCH",
+       "เหตุที่ไม่ผ่าน แบบคงที่; DPP ใช้บอกผู้ใช้ว่าต้องแก้อะไร (ชีต error code)",
+       "",
+       "เพิ่ม field ใหม่"
+      ],
+      [
+       "add",
+       "body",
+       "message",
+       "string",
+       "document is not …",
+       "ข้อความสำหรับ debug; DPP ไม่แสดงให้ผู้ใช้",
+       "",
+       "เพิ่ม field ใหม่"
+      ]
+     ]
+    },
+    {
+     "label": "Response (DPP ตอบ)",
+     "rows": [
+      [
+       null,
+       "status",
+       "2xx",
+       "",
+       "200",
+       "รับแล้ว รวมกรณีที่ DPP ทิ้งผล: คำขอเก่า, เอกสารถูกลบ, ผลที่มาหลัง DPP ตั้งไม่ผ่าน (เกิน 2 นาที), X-Delivery-Id ที่ได้รับแล้ว",
+       "",
+       "ไม่ส่งซ้ำ"
+      ],
+      [
+       null,
+       "status",
+       "401",
+       "",
+       "{\"error\": \"…\"}",
+       "token ไม่มีหรือผิด",
+       "",
+       "ไม่ส่งซ้ำ"
+      ],
+      [
+       null,
+       "status",
+       "4xx อื่น",
+       "",
+       "{\"error\": \"…\"}",
+       "DPP ปฏิเสธ",
+       "",
+       "ไม่ส่งซ้ำ (ยกเว้น 429)"
+      ],
+      [
+       null,
+       "status",
+       "timeout 10 วินาที, 429, 5xx",
+       "",
+       "",
+       "DPP รับไม่ได้ชั่วคราว",
+       "",
+       "ส่งซ้ำแบบ exponential backoff"
+      ]
+     ]
+    }
+   ],
+   "widths": [
+    72.1,
+    51.7,
+    23.0,
+    29.4,
+    40.3,
+    23.0,
+    34.4
+   ]
+  },
+  {
+   "type": "endpoint",
+   "sheet": "GET inquiry",
+   "title": "GET /inquiry/{claim_id}  (DPP → OCR)",
+   "examples": [
+    [
+     "Request ที่ DPP ส่ง",
+     "GET /api/v1/inquiry/5b116824-2716-4684-9d94-bfd1b41c4211\nAuthorization: Bearer <token ที่ OCR ออกให้ DPP>"
+    ],
+    [
+     "Response 202 ที่ OCR ตอบ (ยังไม่เสร็จ)",
+     "HTTP/1.1 202 Accepted\nContent-Type: application/json\n\n{\n  \"claim_id\": \"5b116824-2716-4684-9d94-bfd1b41c4211\",\n  \"status\": \"processing\"\n}"
+    ]
+   ],
+   "tables": [
+    {
+     "label": "Request",
+     "rows": [
+      [
+       null,
+       "header",
+       "Authorization",
+       "string",
+       "Bearer <token>",
+       "token ที่ OCR ออกให้ DPP",
+       "",
+       ""
+      ],
+      [
+       null,
+       "path",
+       "claim_id",
+       "uuid",
+       "5b116824-…",
+       "claim_id ที่ OCR ตอบตอน POST /claims",
+       "",
+       ""
+      ]
+     ]
+    },
+    {
+     "label": "Response",
+     "rows": [
+      [
+       "chg",
+       "200 body",
+       "เหมือน body ของ webhook",
+       "OcrResult",
+       "webhook",
+       "ผลผ่านหรือไม่ผ่าน",
+       "ตาม webhook: idempotency_key, status, error_code, message",
+       "ใช้ body เดียวกับ webhook"
+      ],
+      [
+       null,
+       "202 body",
+       "claim_id, status",
+       "",
+       "{\"status\": \"processing\"}",
+       "ยังไม่เสร็จ; DPP ตั้งเอกสารเป็นไม่ผ่าน (OCR_TIMEOUT) และไม่ถามอีก",
+       "",
+       ""
+      ],
+      [
+       null,
+       "error",
+       "400, 401, 404, 500",
+       "Error",
+       "{\"error\": \"…\"}",
+       "ตาม spec",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "widths": [
+    51.4,
+    43.4,
+    19.3,
+    13,
+    13,
+    13,
+    13
+   ]
+  },
+  {
+   "type": "table",
+   "sheet": "error_code",
+   "headers": [
+    "error_code (ตัวอย่าง)",
+    "ความหมาย",
+    "สิ่งที่ผู้ใช้ต้องทำ",
+    "error_code จริงของ OCR"
+   ],
+   "rows": [
+    [
+     "DOC_TYPE_MISMATCH",
+     "เนื้อหาไม่ตรงกับ doc_type ที่ระบุ",
+     "เลือก doc_type ใหม่ หรือ upload เอกสารที่ถูก",
+     ""
+    ],
+    [
+     "UNREADABLE",
+     "อ่านไม่ออก เช่น ภาพเบลอหรือมืด",
+     "ถ่ายใหม่",
+     ""
+    ],
+    [
+     "INCOMPLETE_DOCUMENT",
+     "หน้าไม่ครบ หรือเอกสารถูกตัด",
+     "เพิ่มหน้าที่ขาด",
+     ""
+    ],
+    [
+     "MISSING_REQUIRED_FIELD",
+     "ไม่พบ field ที่จำเป็น เช่น เลขที่ใบเสร็จ",
+     "upload เอกสารที่เห็น field นั้นชัด",
+     ""
+    ],
+    [
+     "UNSUPPORTED_FILE",
+     "ไฟล์เสียหรือเปิดไม่ได้",
+     "upload ไฟล์ใหม่",
+     ""
+    ],
+    [
+     "OWNER_MISMATCH",
+     "ชื่อในเอกสารไม่ตรงกับพนักงานหรือครอบครัวตาม employee_id",
+     "upload เอกสารของคนที่ถูกต้อง",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "",
+     "",
+     "",
+     ""
+    ]
+   ],
+   "widths": [
+    45.7,
+    26.6,
+    13,
+    13
+   ],
+   "fill_cols": [
+    4
+   ],
+   "mono_cols": [
+    1,
+    4
+   ],
+   "title": "error_code ในผลไม่ผ่าน (ตัวอย่าง — ขอรายการจริงจาก OCR)"
+  }
+ ]
 }
