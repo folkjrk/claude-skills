@@ -164,6 +164,9 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
   }
   ```
 - An HTTP-client repo logs once per public method (`Upload`, `Delete`), not inside its private helpers.
+- An HTTP-client repo caps every body it reads with `io.LimitReader`. Read `limit+1` and check `len(raw) > limit`,
+  so an over-limit body returns an error that names the limit (`result over N bytes`), not a cut body that later fails
+  as `unexpected end of JSON input`.
 - Repo files hold the interface and queries only. Stored record types live in `data/orm/` (DB) or `data/cache/` (Redis), even when interface and impl share one file.
 - Each query is a `const` inside the method that runs it, with every column spelled out: no package-level query block, no shared column-list fragments. A method's SQL is read and changed in one place. Two methods that run the same SQL each declare it, unless one private helper owns it (`insertLog`, `lockOpenSession`).
 
@@ -217,6 +220,7 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | Multi-instance | In-process state (SSE clients, counters) is per instance. Cross instances with Redis pub/sub; the DB stays the source of truth and messages carry IDs only, never personal data |
 | Globals | No `sync.Once` singletons or package-level clients/config — `slog.SetDefault` is the one allowed global |
 | Constants | Error codes, Locals keys, cache keys, TTLs in `meta/` — never string literals like `c.Locals("err")` |
+| Byte sizes | Write them as multiplication with the unit in a comment: `10 * 1024 * 1024 // 10 MiB`. Never a shift (`10 << 20`, `1<<20`): the reader has to work out what it is |
 
 ## Testing Strategy
 - **Service:** table-driven with `<resource>_repo_mock.go` + `redisdb.NewMemory()`; assert status, error code, `repo.AssertExpectations(t)`.
@@ -252,6 +256,7 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | `err == redis.Nil` / `sql.ErrNoRows` in service | Repo returns `domain.ErrNotFound` |
 | Status/code literal inside SQL (`status = 'PROCESSING'`) | Bind parameter `$n` with the `meta` constant |
 | ORM struct returned as JSON | `XxxRes` + `toXxxRes` |
+| Byte size written as a shift (`10 << 20`) | `10 * 1024 * 1024 // 10 MiB` |
 
 ## Workflows
 
