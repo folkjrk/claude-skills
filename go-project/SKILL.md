@@ -178,6 +178,10 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
   }
   ```
 - Models in `data/orm/` map columns with `db:"..."` tags on every field; no ORM tags.
+- Values in a query (statuses, event names, codes) are bind parameters fed from `meta` constants:
+  `WHERE status = $1` with `meta.DocumentStatusProcessing`, never `WHERE status = 'PROCESSING'`. The value then has one
+  definition, used by both Go and SQL. A partial index (`WHERE status = 'PROCESSING'`) still matches: `lib/pq` sends an
+  unnamed statement, which Postgres plans with the bound values. Literals belong only in `schema.sql` (CHECK, index predicates).
 - `data/orm/schema_test.go` compares the `db` tags with `scripts/db/schema.sql`; add every new table to it.
 - **Forbidden:** business rules, logging payloads/PII, calling other repos/services/HTTP, string-built queries, declaring stored record types.
 
@@ -246,6 +250,7 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | Aggregate `repository.Init()` with commented-out repos | Per-resource repo packages wired in `app.go` |
 | Config fields for systems the product doesn't use | Delete; add when the integration lands |
 | `err == redis.Nil` / `sql.ErrNoRows` in service | Repo returns `domain.ErrNotFound` |
+| Status/code literal inside SQL (`status = 'PROCESSING'`) | Bind parameter `$n` with the `meta` constant |
 | ORM struct returned as JSON | `XxxRes` + `toXxxRes` |
 
 ## Workflows
