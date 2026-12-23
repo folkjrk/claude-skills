@@ -58,8 +58,11 @@ Makefile  Dockerfile  docker-compose.yml  .env.example  .gitignore  .golangci.ym
 ```
 
 - Service shared by several binaries → `internal/service/<area>svc/`.
-- **No** `internal/util/` in the service repo once goutil exists. Project-only helpers
-  go next to their single user; a helper needed by a second service repo moves to goutil.
+- **No** `internal/util/` in the service repo once goutil exists.
+- A helper that knows nothing of the product (string escaping, formatting, IDs, e.g. `EscapeQuotes`, `EscapeLike`)
+  is an exported, tested function in goutil (`internal/util/` until goutil exists), even with one caller. Never a
+  private `escapeQuotes` at the bottom of a repo or service file. A helper that uses the product's types stays next
+  to its single user.
 - **No** aggregate `repository.Repository` struct or `repository.Init()`: each repo
   is its own package, constructed in `app.go`. One-time setup (indexes, migrations) is
   an explicit call in `app.go` that returns an error.
@@ -257,6 +260,7 @@ func (h *ticketHandler) Get(c fiber.Ctx) error {
 | Status/code literal inside SQL (`status = 'PROCESSING'`) | Bind parameter `$n` with the `meta` constant |
 | ORM struct returned as JSON | `XxxRes` + `toXxxRes` |
 | Byte size written as a shift (`10 << 20`) | `10 * 1024 * 1024 // 10 MiB` |
+| Private generic helper (`escapeQuotes`, `formatX`) in a repo/service file | Exported + tested in goutil / `internal/util` |
 
 ## Workflows
 
